@@ -1,2 +1,5 @@
 .index-cache.json
 __pycache__/
+.env
+*.key
+nexus-proof.json

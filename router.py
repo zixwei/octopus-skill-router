@@ -9,7 +9,7 @@ can be recommended; delete-data / raw-credentials / insider skills
 are blocked; execute code / publish externally are warned. Nothing
 risky is ever silently routed.
 """
-import json, re, sys, urllib.request, os
+import json, re, sys, time, urllib.request, os
 
 INDEX_URL = "https://zixwei.github.io/Skillpedia/api/index.json"
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".index-cache.json")
@@ -50,6 +50,72 @@ CONFIRM_QUESTIONS = [
 ]
 CREDENTIALS_NOTE = "凭证不要在聊天里传原文, 走安全通道填写 (密钥库/安全表单)。"
 
+
+# --- Fireworks Nexus (Buildathon) -------------------------------------
+# Nexus is Fireworks' model-routing layer. Nexus Auto is model "auto"
+# on the OpenAI-compatible endpoint; the response "model" field names
+# the model that actually served the turn. Key comes from the
+# environment only (never committed, never printed). Without a key
+# the router falls back to local rules and says so in the output.
+NEXUS_BASE_URL = os.environ.get(
+    "AI_FLEET_NEXUS_BASE_URL", "https://api.fireworks.ai/inference/v1")
+NEXUS_MODEL = os.environ.get("AI_FLEET_NEXUS_MODEL", "auto")
+
+def _nexus_key():
+    for name in ("AI_FLEET_NEXUS_API_KEY", "FIREWORKS_API_KEY",
+                 "NEXUS_API_KEY"):
+        if os.environ.get(name):
+            return os.environ[name]
+    return None
+
+def nexus_understand(task):
+    """Ask Nexus Auto to classify the task and expand search keywords.
+
+    Returns (task_type, keywords, proof) or None when no key is set
+    or the call fails; proof carries the serving model + latency as
+    usage evidence (no key, no raw response)."""
+    key = _nexus_key()
+    if not key:
+        return None
+    prompt = (
+        "Classify this task for a skill search engine. Reply with JSON "
+        "only: {\"task_type\": \"<short english slug>\", "
+        "\"keywords\": [\"<english search terms>\"]}. "
+        "Task: " + task)
+    body = json.dumps({
+        "model": NEXUS_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0, "max_tokens": 200,
+    }).encode()
+    req = urllib.request.Request(
+        NEXUS_BASE_URL.rstrip("/") + "/chat/completions", data=body,
+        headers={"Authorization": "Bearer " + key,
+                 "Content-Type": "application/json"})
+    started = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read())
+    except Exception as e:
+        return ("__error__", [], {"used": False,
+                "error": type(e).__name__})
+    latency_ms = int((time.time() - started) * 1000)
+    try:
+        text = data["choices"][0]["message"]["content"]
+        parsed = json.loads(re.search(r"\{.*\}", text, re.S).group(0))
+        task_type = str(parsed["task_type"])[:40]
+        keywords = [str(k).lower() for k in parsed["keywords"]][:8]
+        if not keywords:
+            raise ValueError("empty keywords")
+    except Exception:
+        return ("__error__", [], {"used": False,
+                "error": "unparseable Nexus reply",
+                "served_by": data.get("model")})
+    proof = {"used": True, "provider": "Fireworks Nexus",
+             "requested_model": NEXUS_MODEL,
+             "served_by": data.get("model"),
+             "latency_ms": latency_ms}
+    return task_type, keywords, proof
+
 def load_index():
     try:
         with urllib.request.urlopen(INDEX_URL, timeout=20) as r:
@@ -86,7 +152,15 @@ def risk_of(skill):
     return verdict, hits
 
 def route(task, limit=5):
-    task_type, keywords = understand(task)
+    nexus = nexus_understand(task)
+    if nexus and nexus[0] != "__error__":
+        task_type, keywords, nexus_proof = nexus
+    else:
+        task_type, keywords = understand(task)
+        nexus_proof = (nexus[2] if nexus else
+                       {"used": False,
+                        "reason": "no Nexus API key in environment; "
+                                  "local rules used"})
     index = load_index()
     scored = []
     for s in index["skills"]:
@@ -118,6 +192,7 @@ def route(task, limit=5):
     pending = [c for c in candidates if c["action"] == "strong-warning"]
     return {
         "task": task, "task_type": task_type, "keywords": keywords,
+        "nexus": nexus_proof,
         "index_count": index["count"], "candidates": candidates,
         "recommended": direct[0]["slug"] if direct else None,
         "pending_confirmation": [c["slug"] for c in pending],
@@ -131,6 +206,12 @@ def main():
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print("\n--- summary ---")
     print(f"task type: {result['task_type']}  keywords: {', '.join(result['keywords'])}")
+    nx = result["nexus"]
+    if nx.get("used"):
+        print(f"nexus: Fireworks Nexus Auto -> served by "
+              f"{nx.get('served_by')} in {nx.get('latency_ms')} ms")
+    else:
+        print(f"nexus: not used ({nx.get('reason') or nx.get('error')})")
     for c in result["candidates"]:
         mark = {"ok": "OK  ", "warn": "WARN",
                 "strong-warning": "STRONG-WARNING", "block": "BLOCK"}[c["action"]]

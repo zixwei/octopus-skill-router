@@ -23,9 +23,13 @@ blocked candidates.
 
 ## How it works
 
-1. **Understand** — classify the task (landing page, data analysis,
-   automation, content, deploy, trading, general) and expand it to
-   search keywords (Chinese input maps to English index terms).
+1. **Understand** — with a Fireworks Nexus key set, **Nexus Auto**
+   (model `auto` on Fireworks' OpenAI-compatible endpoint) classifies
+   the task and expands it to English search keywords; the output
+   records which model Nexus routed to (`nexus.served_by`) and the
+   latency as usage evidence. Without a key, local rules classify
+   (landing page, data analysis, automation, content, deploy,
+   trading, general) and the output says Nexus was not used.
 2. **Search** — score every skill in the Skillpedia public static
    index (`/api/index.json`, cached locally after first fetch)
    against the keywords.
@@ -39,6 +43,22 @@ blocked candidates.
      (vault / secure form), never pasted in chat.
    - execute code / publish externally: **warned**.
    The direct recommendation is the top `ok`/`warn` candidate.
+
+## Fireworks Nexus
+
+Built for the Fireworks Ultra-fast Buildathon. Set the key in the
+environment (never commit it):
+
+```bash
+export FIREWORKS_API_KEY=<your key>   # or AI_FLEET_NEXUS_API_KEY
+python3 router.py "帮我做一个落地页"
+# summary shows: nexus: Fireworks Nexus Auto -> served by <model> in <ms> ms
+```
+
+Optional: `AI_FLEET_NEXUS_BASE_URL` (default
+`https://api.fireworks.ai/inference/v1`), `AI_FLEET_NEXUS_MODEL`
+(default `auto` = Nexus Auto). No key: local-rule fallback, clearly
+labelled in the output.
 
 ## Disclosure
 
