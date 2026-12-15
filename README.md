@@ -18,8 +18,8 @@ python3 router.py "build me a landing page"
 Output: structured JSON (task type, keywords, candidates each with
 `action`: `ok` / `warn` / `strong-warning` / `block`, recommendation,
 `pending_confirmation`) plus a human-readable summary.
-See `examples.md` for three runs, including strong-warning and
-blocked candidates.
+See `examples.md` for four runs, including strong-warning,
+blocked, and full-text-scan-only candidates.
 
 ## How it works
 
@@ -43,6 +43,25 @@ blocked candidates.
      (vault / secure form), never pasted in chat.
    - execute code / publish externally: **warned**.
    The direct recommendation is the top `ok`/`warn` candidate.
+
+   **Full-text scan.** Descriptions understate risk, so the gate
+   does not stop at the index. For every candidate it fetches the
+   skill's SKILL.md body from Skillpedia (`api/skills/<slug>.md`)
+   and scans the full text with stricter body patterns: action
+   phrases, not bare nouns (`place an order`, `paste your api
+   key`, `permanently delete`), a negation filter (`never delete
+   ...` does not count), and a destructive-scope requirement for
+   delete-data (`delete all` / `permanently delete` / delete a
+   database, data, records or account — routine "delete the
+   scratch files" cleanup is not a block). Each body hit carries
+   an `evidence` snippet from the SKILL.md so the label can be
+   checked, and body evidence replaces the same-label index hit.
+   If the body fetch fails, the candidate keeps its index verdict
+   and `risk_scan` says so (`fulltext-failed ...; index verdict
+   used`) — never a silent pass. Example: `appdeploy` is only
+   `warn` from its description, but its body documents a
+   permanently-delete operation, so the full-text scan blocks it
+   (see `examples.md`).
 
 ## Fireworks Nexus
 

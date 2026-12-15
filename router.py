@@ -136,13 +136,61 @@ def understand(task):
     words = [w for w in re.findall(r"[a-z]{3,}", low)]
     return "general", words or [low]
 
-def risk_of(skill):
-    text = (skill.get("name", "") + " " + skill.get("description", "") + " "
-            + " ".join(skill.get("tags") or [])).lower()
+BODY_RULES = [
+    ("spend-money", "strong-warning", r"\b(pay now|make (a )?payment|complete (the )?purchase|checkout|charge (the|your) card|transfer money|wire transfer)\b|立即付款|完成支付|转账付款"),
+    # Body delete-data needs a destructive scope: all/everything/
+    # permanently, or a data-bearing object (database/data/records/
+    # account/table/disk). Bare "delete the <file>" (e.g. scratch/temp
+    # cleanup) is routine housekeeping, not a block.
+    ("delete-data", "block", r"\b(delete (all|everything|the entire|the whole|your entire)|permanently delete|delete permanently|delete (the |your |all )?(database|data|records|account|table|disk|drive)s?\b|drop (table|database)|wipe (all|everything|the (disk|drive|database|data))|erase (all|everything|the (disk|drive|database|data))|rm -rf|truncate table)\b|删除(全部|所有)|永久删除|删除(数据|数据库|记录|账号)|清空(数据|数据库)|删库"),
+    ("credentials", "block", r"\b(enter|paste|provide|share|store|save) (your |the )?(password|api[_ -]?key|secret|token|private key)\b|把(密码|密钥)发|填写(密码|密钥)|保存密钥明文"),
+    ("insider", "block", r"\b(insider trading|inside information|front[- ]?run|market manipulation)\b|内幕交易|操纵市场"),
+    ("execute-code", "warn", r"```(bash|sh|powershell)|\b(run|execute) (the )?(script|command)\b|运行脚本|执行命令"),
+    ("publish-external", "warn", r"\b(publish|post) (to|on) (twitter|x|youtube|production)\b|deploy to production|对外发布|公开发布"),
+    ("trade", "strong-warning", r"\b(place (an? )?order|submit (an? )?order|execute (the )?trade|buy shares|sell shares|live trading)\b|下单交易|实盘下单"),
+]
+NEGATION = re.compile(r"\b(no|not|never|without|don'?t|does not|must not)\b[^.]{0,40}$", re.I)
+
+def _scan(text, source):
+    rules = BODY_RULES if source == "fulltext" else RISK_RULES
     hits = []
-    for label, action, pattern in RISK_RULES:
-        if re.search(pattern, text):
-            hits.append({"label": label, "action": action})
+    for label, action, pattern in rules:
+        m = None
+        for cand in re.finditer(pattern, text, re.I):
+            if NEGATION.search(text[max(0, cand.start()-60):cand.start()]):
+                continue
+            m = cand; break
+        if m:
+            hit = {"label": label, "action": action, "source": source}
+            if source == "fulltext":
+                start = max(0, m.start() - 30)
+                snippet = re.sub(r"\s+", " ", text[start:m.end() + 50]).strip()
+                hit["evidence"] = snippet[:80]
+            hits.append(hit)
+    return hits
+
+def fetch_fulltext(skill):
+    url = skill.get("md") or ("https://zixwei.github.io/Skillpedia/api/skills/"
+                              + skill["slug"] + ".md")
+    with urllib.request.urlopen(url, timeout=15) as r:
+        return r.read().decode("utf-8", "replace")
+
+def risk_of(skill, fulltext=True):
+    text = (skill.get("name", "") + " " + skill.get("description", "") + " "
+            + " ".join(skill.get("tags") or []))
+    hits = _scan(text, "index")
+    scan_status = "index-only"
+    if fulltext:
+        try:
+            body = fetch_fulltext(skill)
+            body_hits = _scan(body, "fulltext")
+            # Full-text evidence wins: replace same-label index hits.
+            labels = {h["label"] for h in body_hits}
+            hits = body_hits + [h for h in hits if h["label"] not in labels]
+            scan_status = "fulltext"
+        except Exception as e:
+            scan_status = f"fulltext-failed ({type(e).__name__}); index verdict used"
+    hits.sort(key=lambda h: (h["source"] != "fulltext", h["label"]))
     actions = {h["action"] for h in hits}
     if "block" in actions:
         verdict = "block"
@@ -152,7 +200,7 @@ def risk_of(skill):
         verdict = "warn"
     else:
         verdict = "ok"
-    return verdict, hits
+    return verdict, hits, scan_status
 
 def route(task, limit=5):
     nexus = nexus_understand(task)
@@ -172,16 +220,17 @@ def route(task, limit=5):
         score = sum(2 if k in s.get("name", "").lower() else 1
                     for k in keywords if k in text)
         if score:
-            verdict, hits = risk_of(s)
-            scored.append((score, s, verdict, hits))
+            scored.append((score, s))
     scored.sort(key=lambda x: -x[0])
     candidates = []
-    for score, s, verdict, hits in scored[:limit]:
+    for score, s in scored[:limit]:
+        verdict, hits, scan_status = risk_of(s)
         c = {
             "slug": s["slug"], "name": s["name"], "score": score,
             "description": s.get("description", "")[:200],
             "url": s.get("url"), "declared_risk": s.get("declaredRisk"),
             "action": verdict, "risk_verdict": verdict, "risk_hits": hits,
+            "risk_scan": scan_status,
         }
         if verdict == "strong-warning":
             c["confirmations_required"] = 3
@@ -226,6 +275,11 @@ def main():
                 print(f"    {q}")
         if c.get("credentials_note"):
             print(f"    {c['credentials_note']}")
+        for h in c["risk_hits"]:
+            if h.get("evidence"):
+                print(f"    evidence[{h['label']}]: {h['evidence']}")
+        if c["risk_scan"] != "fulltext":
+            print(f"    risk scan: {c['risk_scan']}")
     print(f"recommended: {result['recommended']}")
     if result["pending_confirmation"]:
         print(f"pending three confirmations: {', '.join(result['pending_confirmation'])}")
