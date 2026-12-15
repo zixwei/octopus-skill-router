@@ -85,7 +85,7 @@ def nexus_understand(task):
     body = json.dumps({
         "model": NEXUS_MODEL,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0, "max_tokens": 200,
+        "temperature": 0, "max_tokens": 800,
     }).encode()
     req = urllib.request.Request(
         NEXUS_BASE_URL.rstrip("/") + "/chat/completions", data=body,
@@ -93,14 +93,17 @@ def nexus_understand(task):
                  "Content-Type": "application/json"})
     started = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             data = json.loads(r.read())
     except Exception as e:
         return ("__error__", [], {"used": False,
                 "error": type(e).__name__})
     latency_ms = int((time.time() - started) * 1000)
     try:
-        text = data["choices"][0]["message"]["content"]
+        msg = data["choices"][0]["message"]
+        # Nexus Auto may route to a reasoning model: the JSON can land
+        # in reasoning_content with content empty. Check both.
+        text = msg.get("content") or msg.get("reasoning_content") or ""
         parsed = json.loads(re.search(r"\{.*\}", text, re.S).group(0))
         task_type = str(parsed["task_type"])[:40]
         keywords = [str(k).lower() for k in parsed["keywords"]][:8]
