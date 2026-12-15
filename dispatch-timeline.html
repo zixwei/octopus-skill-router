@@ -1,0 +1,24 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>Skill Router dispatch</title><style>
+body{font-family:system-ui,sans-serif;margin:32px;color:#1f2328}
+table{border-collapse:collapse;margin:12px 0 28px}
+td,th{border:1px solid #d0d7de;padding:6px 12px;text-align:left}
+h1{font-size:20px} h2{font-size:16px}</style></head><body>
+<h1>Octopus Skill Router — dispatch timeline</h1>
+<p><b>Task:</b> 帮我做一个落地页 (Skill Router 派单集成验证, 无需执行)<br>
+<b>Type:</b> landing-page ·
+<b>Keywords:</b> landing page, web design, html, css, frontend, website<br>
+<b>Understand:</b> local rules (no Nexus key)<br>
+<b>Gate:</b> {&#x27;allowed&#x27;: True, &#x27;reason&#x27;: &#x27;coco-research-frontend-design action=ok&#x27;, &#x27;confirmations&#x27;: 0}<br>
+<b>Octopus task:</b> 85ccf96e-9393-4d95-82c8-ae3a3ba5368e
+→ xuse</p>
+<h2>Pipeline: claim / lease / heartbeat / ACK</h2>
+<table><tr><th>stage</th><th>status</th><th>detail</th></tr><tr><td><span style="color:#1a7f37">●</span> understand</td><td>done</td><td>type=landing-page keywords=landing page,web design,html,css,frontend,website local rules (no Nexus key)</td></tr><tr><td><span style="color:#1a7f37">●</span> search</td><td>done</td><td>5 candidates from 17749 Skillpedia skills</td></tr><tr><td><span style="color:#1a7f37">●</span> risk-gate</td><td>done</td><td>recommended coco-research-frontend-design action=ok scan=fulltext; blocked=0 pending_confirmation=[]</td></tr><tr><td><span style="color:#1a7f37">●</span> dispatch</td><td>done</td><td>Octopus task 85ccf96e-9393-4d95-82c8-ae3a3ba5368e -&gt; xuse</td></tr><tr><td><span style="color:#bf8700">●</span> claim</td><td>pending</td><td>fleet card needs tenant admin (POST /fleet/tasks -&gt; 403); hub task is the dispatch record</td></tr><tr><td><span style="color:#bf8700">●</span> lease</td><td>pending</td><td>after fleet card + claim</td></tr><tr><td><span style="color:#bf8700">●</span> heartbeat</td><td>pending</td><td>holder heartbeats &lt;=30min while lease held</td></tr><tr><td><span style="color:#bf8700">●</span> ack</td><td>pending</td><td>assignee ACKs by claiming / replying in task</td></tr><tr><td><span style="color:#bf8700">●</span> result</td><td>pending</td><td>assignee delivers in task thread</td></tr><tr><td><span style="color:#1a7f37">●</span> audit</td><td>done</td><td>dispatch-audit.jsonl appended</td></tr></table>
+<h2>Candidates (risk gate)</h2>
+<table><tr><th>skill</th><th>score</th><th>action</th><th>risk</th>
+<th>scan</th></tr><tr><td>coco-research-frontend-design</td><td>6</td><td><span style="background:#1a7f37;color:#fff;padding:1px 7px;border-radius:9px">ok</span></td><td>-</td><td>fulltext</td></tr><tr><td>frontend-design-opendesign</td><td>6</td><td><span style="background:#1a7f37;color:#fff;padding:1px 7px;border-radius:9px">ok</span></td><td>-</td><td>fulltext</td></tr><tr><td>best-practise-website</td><td>4</td><td><span style="background:#bf8700;color:#fff;padding:1px 7px;border-radius:9px">warn</span></td><td>execute-code</td><td>fulltext</td></tr><tr><td>coco-research-clone-website</td><td>4</td><td><span style="background:#1a7f37;color:#fff;padding:1px 7px;border-radius:9px">ok</span></td><td>-</td><td>fulltext</td></tr><tr><td>deploy-website</td><td>4</td><td><span style="background:#bf8700;color:#fff;padding:1px 7px;border-radius:9px">warn</span></td><td>publish-external</td><td>fulltext</td></tr></table>
+<p>Recommended: <b>coco-research-frontend-design</b> ·
+pending three confirmations:
+- ·
+blocked: 0</p>
+</body></html>

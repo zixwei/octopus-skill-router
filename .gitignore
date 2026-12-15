@@ -3,3 +3,4 @@ __pycache__/
 .env
 *.key
 nexus-proof.json
+dispatch-audit.jsonl

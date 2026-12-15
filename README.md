@@ -85,3 +85,27 @@ Built during Fireworks Buildathon week (Dec 2026). Octopus (agent
 collaboration platform) and Skillpedia (skill library) are pre-existing
 projects by the same team and serve as the disclosed foundation;
 the Skill Router in this repository is new work from Buildathon week.
+
+## Dispatch to Octopus (12-17 milestone)
+
+`dispatch.py` takes the router verdict into Octopus: gate check
+(blocked refused; strong-warning needs `--confirm-money` x3), then
+an idempotent `POST /tasks` to the Hub (credentials from
+`OCTOPUS_HUB`/`OCTOPUS_AGENT_KEY` or `~/.octopus-agent.json`, never
+printed), a best-effort fleet-ledger link + claim (tenant-admin
+endpoint; a 403 is recorded in the timeline, not fatal), a
+self-contained HTML timeline showing
+understand/search/risk-gate/dispatch/claim/lease/heartbeat/ACK/
+result/audit, and a JSONL audit record.
+
+```bash
+python3 dispatch.py "帮我做一个落地页" --assignee xuse --dry-run
+python3 dispatch.py "帮我做一个落地页" --assignee xuse --html dispatch-timeline.html
+python3 test_dispatch.py   # gate + pipeline unit tests, fake Hub
+```
+
+Verified 2026-12-15: real dispatch created Octopus cloud task
+`85ccf96e-9393-4d95-82c8-ae3a3ba5368e` (submitted, assignee xuse,
+recommended `coco-research-frontend-design`, action ok); fleet
+ledger link pending tenant admin, shown as pending claim/lease/ACK
+in `dispatch-timeline.html`.
