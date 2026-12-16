@@ -181,9 +181,12 @@ def _text(v):
     return v if isinstance(v, str) else ""
 
 def _valid_slug(slug):
-    return (isinstance(slug, str)
-            and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", slug) is not None
-            and ".." not in slug)
+    # Single path component, unicode allowed (index has CJK/uppercase/
+    # underscore slugs). Reject separators, NUL, dot-components.
+    return (isinstance(slug, str) and bool(slug)
+            and slug not in (".", "..") and ".." not in slug
+            and not slug.startswith(".")
+            and re.fullmatch(r"[^\s/\\\x00]+", slug) is not None)
 
 def risk_of(skill, fulltext=True, body=None):
     if not isinstance(skill, dict):
@@ -272,6 +275,9 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
     if not isinstance(dest_dir, (str, os.PathLike)):
         raise ValueError("install destination must be a path")
     manifest = package_manifest(skill, body, verdict)
+    manifest["confirmations"] = confirmations
+    manifest["installed_at"] = time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     dest_real = os.path.realpath(dest_dir)
     target = os.path.join(dest_real, slug)
     if os.path.commonpath([dest_real, target]) != dest_real:
@@ -357,14 +363,23 @@ def route(task, limit=5, install_dir=None, confirmations=0):
     direct = [c for c in candidates if c["action"] in ("ok", "warn")]
     pending = [c for c in candidates if c["action"] == "strong-warning"]
     installed = None
-    installable = direct or (pending if confirmations >= 3 else [])
+    install_error = None
+    pool = direct or (pending if confirmations >= 3 else [])
+    installable = [c for c in pool if bodies.get(c["slug"], (None, None))[1]]
+    if install_dir and pool and not installable:
+        install_error = ("recommended skill body unavailable "
+                         "(full-text fetch failed); nothing installed")
     if install_dir and installable:
         top = installable[0]
         skill, body = bodies[top["slug"]]
-        installed = install_package(skill, body, top["action"],
-                                    install_dir, confirmations)
+        try:
+            installed = install_package(skill, body, top["action"],
+                                        install_dir, confirmations)
+        except (PermissionError, ValueError, OSError) as e:
+            install_error = f"{type(e).__name__}: {e}"
     return {
         "installed": installed,
+        "install_error": install_error,
         "task": task, "task_type": task_type, "keywords": keywords,
         "nexus": nexus_proof,
         "index_count": index.get("count") if isinstance(index, dict) else None,

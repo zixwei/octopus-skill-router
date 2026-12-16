@@ -86,6 +86,27 @@ def test_gate_hardening():
         router.nexus_understand, router.load_index, router.risk_of = orig
     print("test_gate_hardening: passed")
 
+
+def test_attempt2_fixes():
+    # F5 unicode/uppercase/underscore slugs are legitimate
+    for slug in ("op7418_Humanizer-zh", "FreeToken-Bots", "中文技能", "한국어-스킬"):
+        assert router._valid_slug(slug), slug
+        with tempfile.TemporaryDirectory() as d:
+            out = router.install_package({"slug": slug, "name": slug},
+                                         BODY, "ok", d)
+            assert os.path.exists(os.path.join(d, slug, "SKILL.md"))
+    for slug in ("a/b", "a\\b", ".hidden", "..", "a..b", "a b", ""):
+        assert not router._valid_slug(slug), slug
+    # F4' confirmation trace in manifest
+    with tempfile.TemporaryDirectory() as d:
+        out = router.install_package(SKILL, BODY, "strong-warning", d,
+                                     confirmations=3)
+        man = json.load(open(os.path.join(d, "demo-skill", "manifest.json")))
+        assert man["confirmations"] == 3 and man["installed_at"]
+        assert out["confirmations"] == 3
+    print("test_attempt2_fixes: passed")
+
 if __name__ == "__main__":
     main()
     test_gate_hardening()
+    test_attempt2_fixes()
