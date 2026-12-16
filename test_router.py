@@ -106,7 +106,19 @@ def test_attempt2_fixes():
         assert out["confirmations"] == 3
     print("test_attempt2_fixes: passed")
 
+
+def test_negative_confirmations():
+    for verdict in ("ok", "warn", "strong-warning"):
+        try:
+            router.install_package(SKILL, BODY, verdict,
+                                   tempfile.mkdtemp(), confirmations=-1)
+            raise AssertionError(f"{verdict} negative confirmations must refuse")
+        except PermissionError:
+            pass
+    print("test_negative_confirmations: passed")
+
 if __name__ == "__main__":
     main()
     test_gate_hardening()
     test_attempt2_fixes()
+    test_negative_confirmations()

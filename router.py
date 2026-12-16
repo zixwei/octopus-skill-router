@@ -258,8 +258,10 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
     strong-warning skills without three confirmations."""
     if verdict not in ("ok", "warn", "strong-warning", "block"):
         raise PermissionError(f"unknown risk verdict {verdict!r}; refusing")
-    if not isinstance(confirmations, int) or isinstance(confirmations, bool):
-        raise PermissionError("confirmations must be an integer")
+    if (not isinstance(confirmations, int)
+            or isinstance(confirmations, bool) or confirmations < 0):
+        raise PermissionError(
+            "confirmations must be a non-negative integer")
     slug = skill.get("slug") if isinstance(skill, dict) else None
     if not _valid_slug(slug):
         raise PermissionError(f"unsafe skill slug {slug!r}; refusing")
@@ -301,8 +303,10 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
 def route(task, limit=5, install_dir=None, confirmations=0):
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a non-empty string")
-    if not isinstance(confirmations, int) or isinstance(confirmations, bool):
-        raise PermissionError("confirmations must be an integer")
+    if (not isinstance(confirmations, int)
+            or isinstance(confirmations, bool) or confirmations < 0):
+        raise PermissionError(
+            "confirmations must be a non-negative integer")
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("limit must be a positive integer")
     nexus = nexus_understand(task)
