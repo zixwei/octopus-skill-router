@@ -9,7 +9,7 @@ can be recommended; delete-data / raw-credentials / insider skills
 are blocked; execute code / publish externally are warned. Nothing
 risky is ever silently routed.
 """
-import argparse, hashlib, json, re, sys, time, urllib.request, os
+import argparse, hashlib, json, re, sys, time, urllib.parse, urllib.request, os
 
 INDEX_URL = "https://zixwei.github.io/Skillpedia/api/index.json"
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".index-cache.json")
@@ -173,12 +173,17 @@ def fetch_fulltext(skill):
     md = skill.get("md") if isinstance(skill, dict) else None
     url = md if isinstance(md, str) and md.startswith("https://") else (
         "https://zixwei.github.io/Skillpedia/api/skills/"
-        + str(skill.get("slug", "")) + ".md")
+        + urllib.parse.quote(str(skill.get("slug", "")), safe="") + ".md")
     with urllib.request.urlopen(url, timeout=15) as r:
         return r.read().decode("utf-8", "replace")
 
 def _text(v):
     return v if isinstance(v, str) else ""
+
+def _valid_slug(slug):
+    return (isinstance(slug, str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", slug) is not None
+            and ".." not in slug)
 
 def risk_of(skill, fulltext=True, body=None):
     if not isinstance(skill, dict):
@@ -220,6 +225,12 @@ def risk_of(skill, fulltext=True, body=None):
 # verdict). Blocked skills never get a package; strong-warning skills
 # only after the three confirmations.
 def package_manifest(skill, body, verdict):
+    if verdict not in ("ok", "warn", "strong-warning"):
+        raise PermissionError(f"no package for risk verdict {verdict!r}")
+    if not isinstance(skill, dict) or not _valid_slug(skill.get("slug")):
+        raise PermissionError("unsafe skill slug; refusing package")
+    if not isinstance(body, str) or not body:
+        raise ValueError("empty SKILL.md body; nothing to package")
     raw = body.encode("utf-8")
     return {
         "format": "skill-md",
@@ -247,8 +258,7 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
     if not isinstance(confirmations, int) or isinstance(confirmations, bool):
         raise PermissionError("confirmations must be an integer")
     slug = skill.get("slug") if isinstance(skill, dict) else None
-    if not isinstance(slug, str) or not re.fullmatch(
-            r"[a-z0-9][a-z0-9._-]*", slug) or ".." in slug:
+    if not _valid_slug(slug):
         raise PermissionError(f"unsafe skill slug {slug!r}; refusing")
     if verdict == "block":
         raise PermissionError(
@@ -257,8 +267,10 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
         raise PermissionError(
             f"{skill['slug']} needs three confirmations before install "
             f"(got {confirmations})")
-    if not body:
+    if not isinstance(body, str) or not body:
         raise ValueError("empty SKILL.md body; nothing to install")
+    if not isinstance(dest_dir, (str, os.PathLike)):
+        raise ValueError("install destination must be a path")
     manifest = package_manifest(skill, body, verdict)
     dest_real = os.path.realpath(dest_dir)
     target = os.path.join(dest_real, slug)
@@ -281,6 +293,12 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
     return manifest
 
 def route(task, limit=5, install_dir=None, confirmations=0):
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("task must be a non-empty string")
+    if not isinstance(confirmations, int) or isinstance(confirmations, bool):
+        raise PermissionError("confirmations must be an integer")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("limit must be a positive integer")
     nexus = nexus_understand(task)
     if nexus and nexus[0] != "__error__":
         task_type, keywords, nexus_proof = nexus
@@ -293,9 +311,19 @@ def route(task, limit=5, install_dir=None, confirmations=0):
     index = load_index()
     scored = []
     skills = index.get("skills") if isinstance(index, dict) else None
-    for s in skills if isinstance(skills, list) else []:
-        if not isinstance(s, dict) or not isinstance(s.get("slug"), str):
+    skipped_malformed = 0
+    seen_slugs = set()
+    if not isinstance(skills, list):
+        skipped_malformed += 1
+        skills = []
+    for s in skills:
+        if not isinstance(s, dict) or not _valid_slug(s.get("slug")):
+            skipped_malformed += 1
             continue
+        if s["slug"] in seen_slugs:
+            skipped_malformed += 1
+            continue
+        seen_slugs.add(s["slug"])
         text = (_text(s.get("name")) + " " + _text(s.get("description"))
                 + " " + _text(s.get("category"))).lower()
         score = sum(2 if k in _text(s.get("name")).lower() else 1
@@ -320,7 +348,8 @@ def route(task, limit=5, install_dir=None, confirmations=0):
             c["confirmation_questions"] = CONFIRM_QUESTIONS
         if any(h["label"] == "credentials" for h in hits):
             c["credentials_note"] = CREDENTIALS_NOTE
-        if body and verdict in ("ok", "warn"):
+        if body and (verdict in ("ok", "warn") or
+                     (verdict == "strong-warning" and confirmations >= 3)):
             c["package"] = package_manifest(s, body, verdict)
         candidates.append(c)
     # Direct recommendation prefers ok/warn; strong-warning only after
@@ -338,7 +367,9 @@ def route(task, limit=5, install_dir=None, confirmations=0):
         "installed": installed,
         "task": task, "task_type": task_type, "keywords": keywords,
         "nexus": nexus_proof,
-        "index_count": index.get("count") if isinstance(index, dict) else None, "candidates": candidates,
+        "index_count": index.get("count") if isinstance(index, dict) else None,
+        "skipped_malformed_entries": skipped_malformed,
+        "candidates": candidates,
         "recommended": direct[0]["slug"] if direct else None,
         "pending_confirmation": [c["slug"] for c in pending],
         "blocked_count": sum(1 for c in candidates if c["action"] == "block"),
