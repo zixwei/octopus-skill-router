@@ -9,7 +9,7 @@ can be recommended; delete-data / raw-credentials / insider skills
 are blocked; execute code / publish externally are warned. Nothing
 risky is ever silently routed.
 """
-import json, re, sys, time, urllib.request, os
+import argparse, hashlib, json, re, sys, time, urllib.parse, urllib.request, os
 
 INDEX_URL = "https://zixwei.github.io/Skillpedia/api/index.json"
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".index-cache.json")
@@ -170,19 +170,38 @@ def _scan(text, source):
     return hits
 
 def fetch_fulltext(skill):
-    url = skill.get("md") or ("https://zixwei.github.io/Skillpedia/api/skills/"
-                              + skill["slug"] + ".md")
+    md = skill.get("md") if isinstance(skill, dict) else None
+    url = md if isinstance(md, str) and md.startswith("https://") else (
+        "https://zixwei.github.io/Skillpedia/api/skills/"
+        + urllib.parse.quote(str(skill.get("slug", "")), safe="") + ".md")
     with urllib.request.urlopen(url, timeout=15) as r:
         return r.read().decode("utf-8", "replace")
 
-def risk_of(skill, fulltext=True):
-    text = (skill.get("name", "") + " " + skill.get("description", "") + " "
-            + " ".join(skill.get("tags") or []))
+def _text(v):
+    return v if isinstance(v, str) else ""
+
+def _valid_slug(slug):
+    # Single path component, unicode allowed (index has CJK/uppercase/
+    # underscore slugs). Reject separators, NUL, dot-components.
+    return (isinstance(slug, str) and bool(slug)
+            and slug not in (".", "..") and ".." not in slug
+            and not slug.startswith(".")
+            and re.fullmatch(r"[^/\\\x00]+", slug) is not None)
+
+def risk_of(skill, fulltext=True, body=None):
+    if not isinstance(skill, dict):
+        skill = {}
+    tags = skill.get("tags")
+    text = (_text(skill.get("name")) + " " + _text(skill.get("description"))
+            + " " + " ".join(t for t in tags if isinstance(t, str))
+            if isinstance(tags, list) else
+            _text(skill.get("name")) + " " + _text(skill.get("description")))
     hits = _scan(text, "index")
     scan_status = "index-only"
     if fulltext:
         try:
-            body = fetch_fulltext(skill)
+            if body is None:
+                body = fetch_fulltext(skill)
             body_hits = _scan(body, "fulltext")
             # Full-text evidence wins: replace same-label index hits.
             labels = {h["label"] for h in body_hits}
@@ -200,9 +219,96 @@ def risk_of(skill, fulltext=True):
         verdict = "warn"
     else:
         verdict = "ok"
-    return verdict, hits, scan_status
+    return verdict, hits, scan_status, body
 
-def route(task, limit=5):
+
+# --- Installable package -------------------------------------------------
+# Search must return something an agent can actually install, not just
+# a slug: the full SKILL.md body plus a manifest (source, sha256, risk
+# verdict). Blocked skills never get a package; strong-warning skills
+# only after the three confirmations.
+def package_manifest(skill, body, verdict):
+    if verdict not in ("ok", "warn", "strong-warning"):
+        raise PermissionError(f"no package for risk verdict {verdict!r}")
+    if not isinstance(skill, dict) or not _valid_slug(skill.get("slug")):
+        raise PermissionError("unsafe skill slug; refusing package")
+    if not isinstance(body, str) or not body:
+        raise ValueError("empty SKILL.md body; nothing to package")
+    raw = body.encode("utf-8")
+    return {
+        "format": "skill-md",
+        "slug": skill["slug"],
+        "name": skill.get("name"),
+        "source_url": skill.get("md") or (
+            "https://zixwei.github.io/Skillpedia/api/skills/"
+            + skill["slug"] + ".md"),
+        "page_url": skill.get("url"),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "bytes": len(raw),
+        "risk_verdict": verdict,
+        "install_path": skill["slug"] + "/SKILL.md",
+        "install": ("Copy this directory into your agent skills folder, "
+                    "or paste SKILL.md into the agent context. "
+                    "Verify sha256 before use."),
+    }
+
+def install_package(skill, body, verdict, dest_dir, confirmations=0):
+    """Write <dest>/<slug>/SKILL.md + manifest.json. Returns manifest
+    with installed_to. Refuses blocked skills outright and
+    strong-warning skills without three confirmations."""
+    if verdict not in ("ok", "warn", "strong-warning", "block"):
+        raise PermissionError(f"unknown risk verdict {verdict!r}; refusing")
+    if (not isinstance(confirmations, int)
+            or isinstance(confirmations, bool) or confirmations < 0):
+        raise PermissionError(
+            "confirmations must be a non-negative integer")
+    slug = skill.get("slug") if isinstance(skill, dict) else None
+    if not _valid_slug(slug):
+        raise PermissionError(f"unsafe skill slug {slug!r}; refusing")
+    if verdict == "block":
+        raise PermissionError(
+            f"{slug} is blocked by the risk gate; not installable")
+    if verdict == "strong-warning" and confirmations < 3:
+        raise PermissionError(
+            f"{skill['slug']} needs three confirmations before install "
+            f"(got {confirmations})")
+    if not isinstance(body, str) or not body:
+        raise ValueError("empty SKILL.md body; nothing to install")
+    if not isinstance(dest_dir, (str, os.PathLike)):
+        raise ValueError("install destination must be a path")
+    manifest = package_manifest(skill, body, verdict)
+    manifest["confirmations"] = confirmations
+    manifest["installed_at"] = time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    dest_real = os.path.realpath(dest_dir)
+    target = os.path.join(dest_real, slug)
+    if os.path.commonpath([dest_real, target]) != dest_real:
+        raise PermissionError("install target escapes destination")
+    if os.path.islink(target):
+        raise PermissionError("install target is a symlink; refusing")
+    os.makedirs(target, exist_ok=True)
+    if os.path.islink(target) or os.path.realpath(target) != target:
+        raise PermissionError("install target resolves outside destination")
+    for name in ("SKILL.md", "manifest.json"):
+        if os.path.islink(os.path.join(target, name)):
+            raise PermissionError(f"{name} is a symlink; refusing")
+    with open(os.path.join(target, "SKILL.md"), "wb") as f:
+        f.write(body.encode("utf-8"))
+    with open(os.path.join(target, "manifest.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+    manifest["installed_to"] = target
+    return manifest
+
+def route(task, limit=5, install_dir=None, confirmations=0):
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("task must be a non-empty string")
+    if (not isinstance(confirmations, int)
+            or isinstance(confirmations, bool) or confirmations < 0):
+        raise PermissionError(
+            "confirmations must be a non-negative integer")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("limit must be a positive integer")
     nexus = nexus_understand(task)
     if nexus and nexus[0] != "__error__":
         task_type, keywords, nexus_proof = nexus
@@ -214,20 +320,35 @@ def route(task, limit=5):
                                   "local rules used"})
     index = load_index()
     scored = []
-    for s in index["skills"]:
-        text = (s.get("name", "") + " " + s.get("description", "") + " "
-                + s.get("category", "")).lower()
-        score = sum(2 if k in s.get("name", "").lower() else 1
+    skills = index.get("skills") if isinstance(index, dict) else None
+    skipped_malformed = 0
+    seen_slugs = set()
+    if not isinstance(skills, list):
+        skipped_malformed += 1
+        skills = []
+    for s in skills:
+        if not isinstance(s, dict) or not _valid_slug(s.get("slug")):
+            skipped_malformed += 1
+            continue
+        if s["slug"] in seen_slugs:
+            skipped_malformed += 1
+            continue
+        seen_slugs.add(s["slug"])
+        text = (_text(s.get("name")) + " " + _text(s.get("description"))
+                + " " + _text(s.get("category"))).lower()
+        score = sum(2 if k in _text(s.get("name")).lower() else 1
                     for k in keywords if k in text)
         if score:
             scored.append((score, s))
     scored.sort(key=lambda x: -x[0])
     candidates = []
+    bodies = {}
     for score, s in scored[:limit]:
-        verdict, hits, scan_status = risk_of(s)
+        verdict, hits, scan_status, body = risk_of(s)
+        bodies[s["slug"]] = (s, body)
         c = {
-            "slug": s["slug"], "name": s["name"], "score": score,
-            "description": s.get("description", "")[:200],
+            "slug": s["slug"], "name": _text(s.get("name")), "score": score,
+            "description": _text(s.get("description"))[:200],
             "url": s.get("url"), "declared_risk": s.get("declaredRisk"),
             "action": verdict, "risk_verdict": verdict, "risk_hits": hits,
             "risk_scan": scan_status,
@@ -237,24 +358,57 @@ def route(task, limit=5):
             c["confirmation_questions"] = CONFIRM_QUESTIONS
         if any(h["label"] == "credentials" for h in hits):
             c["credentials_note"] = CREDENTIALS_NOTE
+        if body and (verdict in ("ok", "warn") or
+                     (verdict == "strong-warning" and confirmations >= 3)):
+            c["package"] = package_manifest(s, body, verdict)
         candidates.append(c)
     # Direct recommendation prefers ok/warn; strong-warning only after
     # the three confirmations, so it is reported separately.
     direct = [c for c in candidates if c["action"] in ("ok", "warn")]
     pending = [c for c in candidates if c["action"] == "strong-warning"]
+    installed = None
+    install_error = None
+    pool = direct or (pending if confirmations >= 3 else [])
+    installable = [c for c in pool if bodies.get(c["slug"], (None, None))[1]]
+    if install_dir and pool and not installable:
+        install_error = ("recommended skill body unavailable "
+                         "(full-text fetch failed); nothing installed")
+    if install_dir and installable:
+        top = installable[0]
+        skill, body = bodies[top["slug"]]
+        try:
+            installed = install_package(skill, body, top["action"],
+                                        install_dir, confirmations)
+        except (PermissionError, ValueError, OSError) as e:
+            install_error = f"{type(e).__name__}: {e}"
     return {
+        "installed": installed,
+        "install_error": install_error,
         "task": task, "task_type": task_type, "keywords": keywords,
         "nexus": nexus_proof,
-        "index_count": index["count"], "candidates": candidates,
+        "index_count": index.get("count") if isinstance(index, dict) else None,
+        "skipped_malformed_entries": skipped_malformed,
+        "candidates": candidates,
         "recommended": direct[0]["slug"] if direct else None,
         "pending_confirmation": [c["slug"] for c in pending],
         "blocked_count": sum(1 for c in candidates if c["action"] == "block"),
     }
 
-def main():
-    if len(sys.argv) < 2:
-        print('usage: python3 router.py "<task>"'); return 2
-    result = route(" ".join(sys.argv[1:]))
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Task -> Skillpedia search -> risk gate -> "
+                    "installable skill package")
+    ap.add_argument("task", nargs="+", help="one task sentence")
+    ap.add_argument("--install", metavar="DIR",
+                    help="install the recommended skill package "
+                         "(<DIR>/<slug>/SKILL.md + manifest.json)")
+    ap.add_argument("--confirmations", type=int, default=0,
+                    help="confirmations given for strong-warning skills")
+    ap.add_argument("--limit", type=int, default=5)
+    args = ap.parse_args(argv)
+    result = route(" ".join(args.task), limit=args.limit,
+                   install_dir=args.install,
+                   confirmations=args.confirmations)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print("\n--- summary ---")
     print(f"task type: {result['task_type']}  keywords: {', '.join(result['keywords'])}")
@@ -270,6 +424,10 @@ def main():
         hits = ",".join(h["label"] for h in c["risk_hits"]) or "-"
         extra = " (三次确认后放行)" if c["action"] == "strong-warning" else ""
         print(f"[{mark}] {c['slug']} (score {c['score']}, risk: {hits}){extra}")
+        if c.get("package"):
+            pkg = c["package"]
+            print(f"    package: {pkg['install_path']} "
+                  f"({pkg['bytes']} bytes, sha256 {pkg['sha256'][:12]}...)")
         if c["action"] == "strong-warning":
             for q in c["confirmation_questions"]:
                 print(f"    {q}")
@@ -281,6 +439,10 @@ def main():
         if c["risk_scan"] != "fulltext":
             print(f"    risk scan: {c['risk_scan']}")
     print(f"recommended: {result['recommended']}")
+    if result.get("installed"):
+        print(f"installed: {result['installed']['installed_to']} "
+              f"(SKILL.md + manifest.json, sha256 "
+              f"{result['installed']['sha256'][:12]}...)")
     if result["pending_confirmation"]:
         print(f"pending three confirmations: {', '.join(result['pending_confirmation'])}")
     return 0

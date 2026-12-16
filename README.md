@@ -13,11 +13,21 @@ Nothing risky is silently routed.
 ```bash
 python3 router.py "帮我做一个落地页"
 python3 router.py "build me a landing page"
+# install the recommended skill as a real package:
+python3 router.py "build me a landing page" --install ./skills
+# -> ./skills/<slug>/SKILL.md + manifest.json (source, sha256, risk)
 ```
 
 Output: structured JSON (task type, keywords, candidates each with
 `action`: `ok` / `warn` / `strong-warning` / `block`, recommendation,
-`pending_confirmation`) plus a human-readable summary.
+`pending_confirmation`) plus a human-readable summary. Every
+`ok`/`warn` candidate carries a `package` manifest (source URL,
+sha256, byte size, install path) for its full SKILL.md, and
+`--install DIR` writes the recommended package to
+`DIR/<slug>/SKILL.md` + `manifest.json` — copy that directory into
+an agent skills folder or paste SKILL.md into the agent context.
+Blocked skills never get a package; strong-warning skills install
+only with `--confirmations 3`.
 See `examples.md` for four runs, including strong-warning,
 blocked, and full-text-scan-only candidates.
 
