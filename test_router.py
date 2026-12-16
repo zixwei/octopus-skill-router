@@ -56,6 +56,34 @@ def test_gate_hardening():
                            "description": ["y"], "tags": "z"},
                           fulltext=False)[0] in ("ok", "warn", "block",
                                                  "strong-warning")
+    for verdict in ("block", "BLOCK", " block", "", None):
+        try:
+            router.package_manifest(SKILL, BODY, verdict)
+            raise AssertionError(f"package for {verdict!r} must refuse")
+        except PermissionError:
+            pass
+    # F3+F4: malformed entries skipped+counted; strong-warning gets a
+    # package and installs only at three confirmations.
+    orig = (router.nexus_understand, router.load_index, router.risk_of)
+    router.nexus_understand = lambda task: None
+    router.load_index = lambda: {"count": 5, "skills": [
+        "junk", {"name": "no slug"}, {"slug": "../evil", "name": "landing"},
+        {"slug": "pay-skill", "name": None, "description": {"x": 1},
+         "category": "landing page", "tags": 7},
+        {"slug": "pay-skill", "name": "landing page duplicate"}]}
+    router.risk_of = lambda s: ("strong-warning", [], "index-only", BODY)
+    try:
+        r = router.route("landing page", confirmations=2)
+        assert r["skipped_malformed_entries"] == 4, r
+        assert r["candidates"][0]["slug"] == "pay-skill"
+        assert "package" not in r["candidates"][0] and r["installed"] is None
+        with tempfile.TemporaryDirectory() as d:
+            r = router.route("landing page", install_dir=d, confirmations=3)
+            assert r["candidates"][0]["package"]["slug"] == "pay-skill"
+            assert os.path.exists(os.path.join(d, "pay-skill", "SKILL.md"))
+            assert r["installed"]["risk_verdict"] == "strong-warning"
+    finally:
+        router.nexus_understand, router.load_index, router.risk_of = orig
     print("test_gate_hardening: passed")
 
 if __name__ == "__main__":
