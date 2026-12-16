@@ -170,14 +170,24 @@ def _scan(text, source):
     return hits
 
 def fetch_fulltext(skill):
-    url = skill.get("md") or ("https://zixwei.github.io/Skillpedia/api/skills/"
-                              + skill["slug"] + ".md")
+    md = skill.get("md") if isinstance(skill, dict) else None
+    url = md if isinstance(md, str) and md.startswith("https://") else (
+        "https://zixwei.github.io/Skillpedia/api/skills/"
+        + str(skill.get("slug", "")) + ".md")
     with urllib.request.urlopen(url, timeout=15) as r:
         return r.read().decode("utf-8", "replace")
 
+def _text(v):
+    return v if isinstance(v, str) else ""
+
 def risk_of(skill, fulltext=True, body=None):
-    text = (skill.get("name", "") + " " + skill.get("description", "") + " "
-            + " ".join(skill.get("tags") or []))
+    if not isinstance(skill, dict):
+        skill = {}
+    tags = skill.get("tags")
+    text = (_text(skill.get("name")) + " " + _text(skill.get("description"))
+            + " " + " ".join(t for t in tags if isinstance(t, str))
+            if isinstance(tags, list) else
+            _text(skill.get("name")) + " " + _text(skill.get("description")))
     hits = _scan(text, "index")
     scan_status = "index-only"
     if fulltext:
@@ -232,9 +242,17 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
     """Write <dest>/<slug>/SKILL.md + manifest.json. Returns manifest
     with installed_to. Refuses blocked skills outright and
     strong-warning skills without three confirmations."""
+    if verdict not in ("ok", "warn", "strong-warning", "block"):
+        raise PermissionError(f"unknown risk verdict {verdict!r}; refusing")
+    if not isinstance(confirmations, int) or isinstance(confirmations, bool):
+        raise PermissionError("confirmations must be an integer")
+    slug = skill.get("slug") if isinstance(skill, dict) else None
+    if not isinstance(slug, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9._-]*", slug) or ".." in slug:
+        raise PermissionError(f"unsafe skill slug {slug!r}; refusing")
     if verdict == "block":
         raise PermissionError(
-            f"{skill['slug']} is blocked by the risk gate; not installable")
+            f"{slug} is blocked by the risk gate; not installable")
     if verdict == "strong-warning" and confirmations < 3:
         raise PermissionError(
             f"{skill['slug']} needs three confirmations before install "
@@ -242,8 +260,18 @@ def install_package(skill, body, verdict, dest_dir, confirmations=0):
     if not body:
         raise ValueError("empty SKILL.md body; nothing to install")
     manifest = package_manifest(skill, body, verdict)
-    target = os.path.join(dest_dir, skill["slug"])
+    dest_real = os.path.realpath(dest_dir)
+    target = os.path.join(dest_real, slug)
+    if os.path.commonpath([dest_real, target]) != dest_real:
+        raise PermissionError("install target escapes destination")
+    if os.path.islink(target):
+        raise PermissionError("install target is a symlink; refusing")
     os.makedirs(target, exist_ok=True)
+    if os.path.islink(target) or os.path.realpath(target) != target:
+        raise PermissionError("install target resolves outside destination")
+    for name in ("SKILL.md", "manifest.json"):
+        if os.path.islink(os.path.join(target, name)):
+            raise PermissionError(f"{name} is a symlink; refusing")
     with open(os.path.join(target, "SKILL.md"), "wb") as f:
         f.write(body.encode("utf-8"))
     with open(os.path.join(target, "manifest.json"), "w",
@@ -264,10 +292,13 @@ def route(task, limit=5, install_dir=None, confirmations=0):
                                   "local rules used"})
     index = load_index()
     scored = []
-    for s in index["skills"]:
-        text = (s.get("name", "") + " " + s.get("description", "") + " "
-                + s.get("category", "")).lower()
-        score = sum(2 if k in s.get("name", "").lower() else 1
+    skills = index.get("skills") if isinstance(index, dict) else None
+    for s in skills if isinstance(skills, list) else []:
+        if not isinstance(s, dict) or not isinstance(s.get("slug"), str):
+            continue
+        text = (_text(s.get("name")) + " " + _text(s.get("description"))
+                + " " + _text(s.get("category"))).lower()
+        score = sum(2 if k in _text(s.get("name")).lower() else 1
                     for k in keywords if k in text)
         if score:
             scored.append((score, s))
@@ -278,8 +309,8 @@ def route(task, limit=5, install_dir=None, confirmations=0):
         verdict, hits, scan_status, body = risk_of(s)
         bodies[s["slug"]] = (s, body)
         c = {
-            "slug": s["slug"], "name": s["name"], "score": score,
-            "description": s.get("description", "")[:200],
+            "slug": s["slug"], "name": _text(s.get("name")), "score": score,
+            "description": _text(s.get("description"))[:200],
             "url": s.get("url"), "declared_risk": s.get("declaredRisk"),
             "action": verdict, "risk_verdict": verdict, "risk_hits": hits,
             "risk_scan": scan_status,
@@ -297,8 +328,9 @@ def route(task, limit=5, install_dir=None, confirmations=0):
     direct = [c for c in candidates if c["action"] in ("ok", "warn")]
     pending = [c for c in candidates if c["action"] == "strong-warning"]
     installed = None
-    if install_dir and direct:
-        top = direct[0]
+    installable = direct or (pending if confirmations >= 3 else [])
+    if install_dir and installable:
+        top = installable[0]
         skill, body = bodies[top["slug"]]
         installed = install_package(skill, body, top["action"],
                                     install_dir, confirmations)
@@ -306,7 +338,7 @@ def route(task, limit=5, install_dir=None, confirmations=0):
         "installed": installed,
         "task": task, "task_type": task_type, "keywords": keywords,
         "nexus": nexus_proof,
-        "index_count": index["count"], "candidates": candidates,
+        "index_count": index.get("count") if isinstance(index, dict) else None, "candidates": candidates,
         "recommended": direct[0]["slug"] if direct else None,
         "pending_confirmation": [c["slug"] for c in pending],
         "blocked_count": sum(1 for c in candidates if c["action"] == "block"),
