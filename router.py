@@ -186,7 +186,7 @@ def _valid_slug(slug):
     return (isinstance(slug, str) and bool(slug)
             and slug not in (".", "..") and ".." not in slug
             and not slug.startswith(".")
-            and re.fullmatch(r"[^\s/\\\x00]+", slug) is not None)
+            and re.fullmatch(r"[^/\\\x00]+", slug) is not None)
 
 def risk_of(skill, fulltext=True, body=None):
     if not isinstance(skill, dict):

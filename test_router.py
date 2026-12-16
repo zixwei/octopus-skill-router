@@ -89,13 +89,13 @@ def test_gate_hardening():
 
 def test_attempt2_fixes():
     # F5 unicode/uppercase/underscore slugs are legitimate
-    for slug in ("op7418_Humanizer-zh", "FreeToken-Bots", "中文技能", "한국어-스킬"):
+    for slug in ("op7418_Humanizer-zh", "FreeToken-Bots", "中文技能", "한국어-스킬", "skill with space"):
         assert router._valid_slug(slug), slug
         with tempfile.TemporaryDirectory() as d:
             out = router.install_package({"slug": slug, "name": slug},
                                          BODY, "ok", d)
             assert os.path.exists(os.path.join(d, slug, "SKILL.md"))
-    for slug in ("a/b", "a\\b", ".hidden", "..", "a..b", "a b", ""):
+    for slug in ("a/b", "a\\b", ".hidden", "..", "a..b", ""):
         assert not router._valid_slug(slug), slug
     # F4' confirmation trace in manifest
     with tempfile.TemporaryDirectory() as d:
